@@ -372,14 +372,20 @@ class SimulationRunner:
                 logger.error(f"Failed to create graph memory updater: {e}")
         
         # Determine which script to run (scripts are in scripts/ directory)
+        # Every platform choice goes through run_parallel_simulation.py. It is the only
+        # script that writes <platform>/actions.jsonl, which the monitor reads to count
+        # actions and to detect the simulation_end event that marks a run COMPLETED.
+        # The standalone twitter/reddit scripts write no action log, so a single-platform
+        # run recorded 0 actions and never completed.
+        script_name = "run_parallel_simulation.py"
+        platform_args: List[str] = []
         if platform == "twitter":
-            script_name = "run_twitter_simulation.py"
+            platform_args = ["--twitter-only"]
             state.twitter_running = True
         elif platform == "reddit":
-            script_name = "run_reddit_simulation.py"
+            platform_args = ["--reddit-only"]
             state.reddit_running = True
         else:
-            script_name = "run_parallel_simulation.py"
             state.twitter_running = True
             state.reddit_running = True
         
@@ -399,6 +405,7 @@ class SimulationRunner:
                 sys.executable,
                 script_path,
                 "--config", config_path,
+                *platform_args,
             ]
 
             if max_rounds is not None and max_rounds > 0:
