@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiroFish rehearsal</title>
+<style>
+:root { --ink:#10231f; --paper:#f3efe2; --card:#fffdf5; --line:#c9c3ae; --mute:#5b6660; --hot:#c8391b; --deep:#0d5c52; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 "Avenir Next","Gill Sans","Trebuchet MS",sans-serif; }
+h1,h2,h3 { font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif; line-height:1.15; margin:0; text-wrap:balance; }
+header { background:var(--deep); color:var(--paper); padding:28px clamp(16px,4vw,48px); }
+h1 { font-size:clamp(24px,3.4vw,40px); max-width:26ch; }
+header p { margin:10px 0 0; max-width:70ch; }
+nav { position:sticky; top:0; z-index:1; background:var(--paper); border-bottom:2px solid var(--ink); padding:10px clamp(16px,4vw,48px); display:flex; gap:6px; flex-wrap:wrap; }
+button { font:inherit; color:inherit; background:none; border:1.5px solid var(--ink); border-radius:4px; padding:6px 12px; cursor:pointer; min-height:40px; }
+button[aria-pressed=true] { background:var(--ink); color:var(--paper); }
+button:focus-visible { outline:3px solid var(--hot); outline-offset:2px; }
+main { display:grid; grid-template-columns:minmax(210px,270px) 1fr; gap:36px; padding:24px clamp(16px,4vw,48px) 64px; }
+aside h2 { font-size:18px; margin-bottom:4px; }
+aside p { color:var(--mute); font-size:14px; margin:0 0 12px; }
+#people { display:grid; gap:6px; }
+#people button { text-align:left; width:100%; border-color:var(--line); }
+#round h2 { font-size:30px; margin-bottom:18px; }
+#round h3 { font-size:19px; margin:26px 0 10px; }
+.moves { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; }
+.move { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:14px; }
+.move b { display:block; margin-bottom:4px; }
+.move i { display:block; margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); color:var(--deep); }
+.event { padding:12px 0; border-top:1px solid var(--line); max-width:75ch; }
+.event small { display:block; color:var(--mute); }
+.injected { color:var(--hot); font-weight:600; }
+.turning { background:var(--card); outline:2px solid var(--hot); padding:12px; }
+.who { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:16px; margin-bottom:22px; max-width:75ch; }
+.who p { margin:4px 0; }
+.quiet { color:var(--mute); }
+@media (max-width:760px) { main { grid-template-columns:1fr; } #people { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p id="story"></p><p><small>Every player here is invented. They speak for nobody real, and this is one way it could go.</small></p></header>
+<nav id="steps" aria-label="Rounds"></nav>
+<main>
+<aside><h2>See it through their eyes</h2><p>Pick a player to see only what they knew.</p><div id="people"></div></aside>
+<section id="round" aria-live="polite"></section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const name = Object.fromEntries(D.players.map(p => [p.id, p.name]));
+let step = 0, eye = null;
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+const press = (text, on, go) => { const b = el("button", text); b.setAttribute("aria-pressed", on); b.onclick = go; return b; };
+const reached = e => !eye || e.seen_by.includes("everyone") || e.seen_by.includes(eye);
+const seenBy = e => e.seen_by.includes("everyone") ? "Seen by everyone" : e.seen_by.length ? "Seen by " + e.seen_by.map(i => name[i]).join(", ") : "Nobody noticed";
+function eventNode(e) {
+  const n = el("div", "", "event" + (e.id === D.turning ? " turning" : ""));
+  if (e.id === D.turning) n.append(el("small", "Turning point"));
+  n.append(el("span", (e.injected ? "Dropped in: " : "") + e.what, e.injected ? "injected" : ""));
+  if (!eye) n.append(el("small", seenBy(e)));
+  return n;
+}
+function draw() {
+  const steps = document.getElementById("steps"), people = document.getElementById("people"), out = document.getElementById("round");
+  steps.replaceChildren(press("Start", step === 0, () => { step = 0; draw(); }), ...D.rounds.map((r, i) => press(r.when, step === i + 1, () => { step = i + 1; draw(); })));
+  people.replaceChildren(press("Everyone", !eye, () => { eye = null; draw(); }), ...D.players.map(p => press(p.name, eye === p.id, () => { eye = p.id; draw(); })));
+  out.replaceChildren(el("h2", step ? D.rounds[step - 1].when : "Start"));
+  if (eye) {
+    const p = D.players.find(p => p.id === eye), card = el("div", "", "who");
+    card.append(el("h3", p.name));
+    for (const [k, label] of [["wants", "Wants"], ["fears", "Fears"], ["secret", "Tells nobody"]]) card.append(el("p", label + ": " + p[k]));
+    card.firstChild.style.marginTop = 0;
+    out.append(card);
+  }
+  const r = step ? D.rounds[step - 1] : { moves: [], events: [D.opening] };
+  const moves = r.moves.filter(m => !eye || m.player === eye), active = moves.filter(m => m.kind !== "wait"), idle = moves.filter(m => m.kind === "wait");
+  if (active.length) {
+    const grid = el("div", "", "moves");
+    for (const m of active) { const c = el("div", "", "move"); c.append(el("b", name[m.player] + (m.kind === "leave" ? " (walks away)" : "")), el("span", m.what)); if (m.why) c.append(el("i", "Privately: " + m.why)); grid.append(c); }
+    out.append(el("h3", eye ? "What they do" : "What people do"), grid);
+  }
+  if (idle.length) out.append(el("p", eye ? "They do nothing visible. " + idle[0].why : "Doing nothing: " + idle.map(m => name[m.player]).join(", "), "quiet"));
+  out.append(el("h3", eye ? "What reaches them" : "What comes of it"));
+  const events = r.events.filter(reached);
+  out.append(...(events.length ? events.map(eventNode) : [el("p", eye ? "Nothing reaches them." : "Nothing happens.", "quiet")]));
+}
+document.getElementById("title").textContent = D.move;
+document.getElementById("story").textContent = D.story;
+document.addEventListener("keydown", e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { step = Math.max(0, Math.min(D.rounds.length, step + d)); draw(); } });
+draw();
+</script>
+</body>
+</html>
