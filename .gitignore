@@ -23,6 +23,6 @@ build/
 logs/
 *.log
 
-# Runtime data
+# Runtime data from versions before 0.2
 uploads/
 data/

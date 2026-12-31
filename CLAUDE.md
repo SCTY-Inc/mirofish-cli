@@ -1,75 +1,39 @@
 # CLAUDE.md
 
-## What this is
-
-MiroFish — CLI social simulation engine. Feed documents + a requirement, get a multi-agent social media simulation with report, verdict, and visual snapshots. Designed to be invoked by agents via the `mirofish` skill.
-
-Fork of [666ghj/MiroFish](https://github.com/666ghj/MiroFish), fully translated to English.
-
-## Commands
+MiroFish: rehearse a decision. Players act it out, then forward three orders, back from a wanted future, stress-test, watch. See README.md.
 
 ```bash
-uv sync                                    # install (dev)
-mirofish run --files f.pdf --requirement "..." --json   # run pipeline
-mirofish runs list --json                  # list runs (slim: run_id, status, created_at, artifact_count)
-mirofish runs status <id> --json           # full manifest for a run
-mirofish runs export <id> --json           # export artifacts
-mirofish --help                            # always works even with invalid/missing .env
-mirofish doctor                            # check provider CLI + config
-uv run python -m pytest -x                 # tests
+uv sync
+uv run pytest -q && uv run ruff check .
+uv run mirofish doctor
 ```
 
 ## Layout
 
 ```
-app/
-  cli.py              Entry point (console_scripts: mirofish)
-  config.py            Env + validation (.env loaded automatically)
-  cli_display.py       Rich visual pipeline display
-  run_artifacts.py     Immutable run storage (RunStore)
-  visual_snapshots.py  SVG generation (no browser needed)
-  core/                WorkbenchSession, TaskManager, ResourceLoader
-  tools/               Composable pipeline steps (ontology, graph, prepare, run, report)
-  services/            Business logic (graph_storage, simulation_runner, report_agent)
-  resources/           Persistence adapters (projects, documents, graph, simulations, reports)
-  models/              Data models
-  utils/
-    llm_client.py      CLI-only LLM client with retry (claude-cli, codex-cli)
-    logger.py          Structured logging
-  scripts/             OASIS simulation runner scripts (subprocess; ship with the package)
-tests/                 pytest
-uploads/               Runtime data (gitignored)
-data/                  Graph JSON storage (gitignored)
+mirofish/
+  cli.py       commands; stdout = result, stderr = progress
+  engine.py    the stages, and the rules that keep them honest
+  sim.py       the rehearsal: cast, rounds, who knows what, inject, ask
+  prompts.py   the method in words
+  schema.py    what models must return
+  llm.py       isolated claude/codex calls
+  store.py     runs on disk
+  files.py     read documents, verify quotes
+  render.py    run -> brief.md, timeline, replay.html (template beside it)
+skills/mirofish/  how agents should use it
 ```
 
-## Architecture
+## Rules
 
-CLI (`cli.py`) orchestrates via `WorkbenchSession` which composes tools:
-1. `GenerateOntologyTool` — LLM entity/relationship extraction from documents
-2. `BuildGraphTool` — ontology → JSON graph (with entity validation against ontology types)
-3. `PrepareSimulationTool` — agent profile generation (capped at 150 words)
-4. `RunSimulationTool` — OASIS subprocess (Twitter + Reddit)
-5. `GenerateReportTool` — single-pass report generation
-6. Verdict generation — LLM extracts structured `verdict.json` from report
-
-Each run produces an immutable directory under `uploads/runs/<run_id>/` with manifest, frozen inputs, graph, simulation data, report, verdict, SVG visuals, and logs.
-
-### Key output: `report/verdict.json`
-
-Machine-readable verdict for agent consumption — prediction, confidence (0-1), key_dynamics, and signals array. Agents should read this first, then `report/summary.json`, then `report/report.md` only if deeper analysis needed.
-
-## Config
-
-`.env` file at repo root. Key vars:
-- `LLM_PROVIDER` — `claude-cli` (default) or `codex-cli`. Validated at `main()` startup — any other value (including `openai`) exits 1 with `config error: LLM_PROVIDER must be 'claude-cli' or 'codex-cli'`. `--help` skips validation so metadata commands always work.
-
-## Gotchas
-- `mirofish runs list` returns a slim summary (`run_id`, `status`, `created_at`, `artifact_count`) so agent output stays narrow. Use `runs status <run_id>` for the full manifest.
-- `Config.validate()` runs at `main()` startup before argparse. An invalid `LLM_PROVIDER` (e.g. `openai` left in `.env`) now fails fast with exit 1 instead of silently dying at the first LLM call. `--help` / `-h` bypass the check.
-- `cli_display.PipelineDisplay` honors `NO_COLOR` and `sys.stdout.isatty()` when constructing the Rich `Console`, so piped / non-tty invocations stay plain.
-- Simulation runs OASIS in a subprocess via `app/scripts/`. The scripts add the install root (repo root in a checkout) to `sys.path` to import from `app.utils.oasis_llm`.
-- `camel-oasis==0.2.5` and `camel-ai==0.2.78` are pinned — upgrading either can break the simulation pipeline.
-- LLM calls have automatic retry with exponential backoff (3 attempts).
-- CLI display (`cli_display.py`) uses `rich.Live` on stderr. Suppresses service-layer logs to WARNING during display. `--json` mode bypasses rich entirely.
-- Never trash `uploads/runs/` — run artifacts are the product. Each run is immutable and self-contained.
-- Process cleanup: `atexit` handler terminates OASIS subprocesses on CLI exit.
+- **The goal is never invented.** `--want` is required.
+- **Code grades confidence.** `tidy`, `check_web`, `check_files` and `settle` decide what counts. Never ask a model how sure it is.
+- **Lenses work alone.** Only the merged ring is shared with the next. The rehearsal joins as one more separate voice, so `raised_by` shows what it alone found.
+- **Code decides who knows what.** `sim.view` is the only source of a player's knowledge. Never pass a player the whole run, or another player's reasons or secret.
+- **Do not list a player's options to them** (`can_do`). Naming an option makes a model far more likely to pick it.
+- **Players are roles, not named individuals,** and are always labelled simulated.
+- **No probabilities** in prompts or output.
+- **Every model call stays isolated** (`llm.py`). Without the flags, the caller's CLAUDE.md, AGENTS.md and memory leak into the analysis. `codex --ignore-user-config` is not enough; it needs the bare `CODEX_HOME`.
+- **File contents never reach a call with web access.**
+- Schemas: every field required, no extras. OpenAI rejects anything looser.
+- Tests use no mocks. They cover the pure rules; check prompt changes with a real run.
